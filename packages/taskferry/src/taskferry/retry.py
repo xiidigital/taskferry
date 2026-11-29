@@ -23,6 +23,7 @@ the answer is written down rather than assumed.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -199,19 +200,82 @@ class TimeoutPolicy:
 
     A backend that cannot enforce timeouts does not advertise
     :attr:`~taskferry.capabilities.Capability.TIMEOUT`, and a spec carrying one is
-    rejected — an unenforced timeout is worse than no timeout.
+    rejected — an unenforced timeout is worse than no timeout. A policy that asks
+    work to continue after the deadline also requires the separate
+    ``TIMEOUT_CONTINUATION`` capability.
     """
 
     seconds: float | None = None
     cancel_on_timeout: bool = True
 
     def __post_init__(self) -> None:
-        if self.seconds is not None and self.seconds <= 0:
-            raise ValueError("timeout seconds must be positive when set")
+        if self.seconds is None:
+            return
+        try:
+            valid = (
+                not isinstance(self.seconds, bool)
+                and isinstance(self.seconds, (int, float))
+                and math.isfinite(float(self.seconds))
+                and self.seconds > 0
+            )
+        except (OverflowError, TypeError, ValueError):
+            valid = False
+        if not valid:
+            raise ValueError("timeout seconds must be finite and positive when set")
 
     @property
     def enabled(self) -> bool:
         return self.seconds is not None
+
+
+@dataclass(frozen=True, slots=True)
+class RateLimitPolicy:
+    """Portable paced-dispatch policy for Django task submissions.
+
+    ``max_starts`` initial dispatches are scheduled evenly across
+    ``per_seconds``. This is deliberately a paced limit with no burst allowance;
+    adapters must not turn it into provider-local limits whose aggregate changes
+    with worker count. Automatic provider retries remain governed by
+    :class:`RetryPolicy`. ``key`` lets several tasks share one quota. If omitted,
+    an integration uses the task's stable name as the key.
+    """
+
+    max_starts: int
+    per_seconds: float
+    key: str | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.max_starts, bool) or not isinstance(self.max_starts, int):
+            raise ValueError("rate limit max_starts must be an integer")
+        if self.max_starts < 1:
+            raise ValueError("rate limit max_starts must be >= 1")
+        try:
+            valid_period = (
+                not isinstance(self.per_seconds, bool)
+                and isinstance(self.per_seconds, (int, float))
+                and math.isfinite(float(self.per_seconds))
+                and self.per_seconds > 0
+            )
+        except (OverflowError, TypeError, ValueError):
+            valid_period = False
+        if not valid_period:
+            raise ValueError("rate limit per_seconds must be positive")
+        try:
+            interval = self.per_seconds / self.max_starts
+            valid_interval = math.isfinite(interval) and interval > 0
+        except (OverflowError, TypeError, ValueError):
+            valid_interval = False
+        if not valid_interval:
+            raise ValueError("rate limit interval must be finite and positive")
+        if self.key is not None and (
+            not isinstance(self.key, str) or not self.key.strip() or len(self.key) > 255
+        ):
+            raise ValueError("rate limit key must contain 1 to 255 non-whitespace characters")
+
+    @property
+    def interval_seconds(self) -> float:
+        """Minimum interval between scheduled initial dispatches."""
+        return self.per_seconds / self.max_starts
 
 
 NO_TIMEOUT = TimeoutPolicy()
@@ -222,6 +286,7 @@ __all__ = [
     "NO_RETRY",
     "NO_TIMEOUT",
     "Backoff",
+    "RateLimitPolicy",
     "RetryOwner",
     "RetryPolicy",
     "TimeoutPolicy",

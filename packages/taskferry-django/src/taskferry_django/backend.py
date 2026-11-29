@@ -26,7 +26,7 @@ had to be edited, and nothing pretends.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from django.tasks.backends.base import BaseTaskBackend
 from django.tasks.base import Task, TaskResult, TaskResultStatus
@@ -40,10 +40,11 @@ from taskferry import (
     TaskSpec,
 )
 from taskferry.execution import new_execution_id
-from taskferry.retry import NO_RETRY
+from taskferry.retry import NO_RETRY, NO_TIMEOUT
 
 from .config import get_runtime
 from .execute import DISPATCH_REF
+from .rate_limits import reserve_rate_limit_slot
 from .results import TaskferryTaskResult
 from .tasks import TaskferryTask
 
@@ -143,8 +144,23 @@ class TaskferryBackend(BaseTaskBackend):
         if task.takes_context:
             name = self._pinned or self.runtime.router.resolve(spec)
             self.runtime.capabilities(str(name)).require(Capability.EXECUTION_CONTEXT)
+        spec = self._schedule_rate_limited_spec(task, spec)
         handle = self.runtime.submit(spec, backend=self._pinned)
         return self._task_result(task, args, kwargs, handle.execution)
+
+    def _schedule_rate_limited_spec(self, task: Task, spec: TaskSpec) -> TaskSpec:
+        """Reserve a shared dispatch slot and defer delivery without holding a worker."""
+        policy = getattr(task, "rate_limit_policy", None)
+        if policy is None:
+            return spec
+        name = self._pinned or self.runtime.router.resolve(spec)
+        self.runtime.capabilities(str(name)).require(Capability.DELAY)
+        scheduled_for = reserve_rate_limit_slot(
+            policy.key or task.module_path,
+            policy.interval_seconds,
+            not_before=spec.run_at,
+        )
+        return cast(TaskSpec, spec.evolve(run_at=scheduled_for, delay=None))
 
     def build_spec(self, task: Task, args: list[Any], kwargs: dict[str, Any]) -> TaskSpec:
         """Build the portable spec for a Django task. Pure, and easy to assert on.
@@ -166,6 +182,7 @@ class TaskferryBackend(BaseTaskBackend):
             run_at=task.run_after,
             name=task.name,
             retry=getattr(task, "retry_policy", None) or NO_RETRY,
+            timeout=getattr(task, "timeout_policy", None) or NO_TIMEOUT,
             labels={"django_task": task.module_path},
             execution_id=(new_execution_id(ExecutionKind.TASK) if task.takes_context else None),
         )

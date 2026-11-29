@@ -10,6 +10,13 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Portable per-task `RetryPolicy` support via Django 6.1's `@task(retry_policy=...)`
   and the `with_retry_policy()` compatibility decorator for Django 6.0.
+- Portable Django task timeout metadata, translated to Celery's per-message hard
+  time limit and rejected by Cloud Tasks because an HTTP request deadline cannot
+  stop a handler already running.
+- Database-backed paced scheduling for initial task dispatches, shared across
+  producers without occupying workers while they wait; automatic retries
+  continue to use `RetryPolicy`. Includes Django 6.0 compatibility decorators
+  and a migration for the durable schedule.
 - Translate retry attempts, backoff, delay limits, jitter, exception filters,
   and retry ownership into provider behavior; task defaults remain one attempt.
 

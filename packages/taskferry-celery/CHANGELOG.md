@@ -5,6 +5,12 @@ rest of the family.
 
 ## Unreleased
 
+### Added
+
+- Translate portable task execution timeouts into Celery's hard per-message
+  `time_limit`, rounding up fractional seconds and rejecting conflicting
+  provider-specific overrides.
+
 ### Changed
 
 - Apply per-message retry jitter and attempt limits in the Celery dispatcher;

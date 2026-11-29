@@ -69,7 +69,7 @@ celery -A myapp worker
 
 | Advertised | Conditional / unavailable | Why |
 | --- | --- | --- |
-| submit, state, cancel, delay, priority, retry | `result` only when `app.conf.result_backend` is set | Celery discards return values when result storage is disabled |
+| submit, state, cancel, delay, priority, retry, timeout | `result` only when `app.conf.result_backend` is set | Celery discards return values when result storage is disabled |
 | | `deduplication` | Celery has no native mechanism — an `idempotency_key` is rejected, not ignored |
 
 Retries are the **engine's**: the dispatcher raises Celery's own `self.retry`, so
@@ -83,6 +83,12 @@ retry owner: `register_dispatcher()` rejects Celery automatic retry options such
 as `autoretry_for` because they would duplicate Taskferry's retry policy. If
 `RetryOwner.APPLICATION` is selected, Celery is configured for one attempt and
 the application owns subsequent submissions.
+
+Portable `TimeoutPolicy` values become per-message hard Celery `time_limit`
+options. Fractional seconds round up. A timeout configured both in the portable
+policy and as `backend_options.celery.time_limit` must agree; otherwise enqueue
+fails rather than choosing one silently. Celery does not advertise support for
+continuing after the portable deadline expires.
 
 `state` maps Celery's `PENDING/STARTED/SUCCESS/FAILURE/RETRY/REVOKED` onto the
 portable states. Set Celery's `task_track_started` if workers should persist the

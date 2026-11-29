@@ -114,7 +114,7 @@ the native decorator form:
 
 ```python
 from django.tasks import task
-from taskferry import Backoff, RetryPolicy
+from taskferry import Backoff, RateLimitPolicy, RetryPolicy, TimeoutPolicy
 
 
 @task(
@@ -152,6 +152,60 @@ jitter when requested. Exactly one layer owns retries: by default the selected
 provider applies the policy. `owner=RetryOwner.APPLICATION` reserves retrying
 for application code and configures one provider attempt; `RetryOwner.NONE`
 disables retries.
+
+### Portable timeout and global rate limit
+
+For Django 6.1, the bridge accepts `timeout_policy` and `rate_limit_policy` on
+`@task()`:
+
+```python
+@task(
+    timeout_policy=TimeoutPolicy(seconds=90),
+    rate_limit_policy=RateLimitPolicy(max_starts=10, per_seconds=60),
+)
+def refresh_index(index_id: int) -> None: ...
+```
+
+For Django 6.0, attach them with `with_timeout_policy()` and
+`with_rate_limit_policy()` inside `@task`, so the metadata is attached to the
+function before Django creates its `Task` object:
+
+```python
+from django.tasks import task
+from taskferry import RateLimitPolicy, TimeoutPolicy
+from taskferry_django import with_rate_limit_policy, with_timeout_policy
+
+
+@task
+@with_rate_limit_policy(RateLimitPolicy(max_starts=10, per_seconds=60))
+@with_timeout_policy(TimeoutPolicy(seconds=90))
+def refresh_index(index_id: int) -> None: ...
+```
+
+Celery receives a per-message hard `time_limit`, rounded up to whole seconds.
+The Cloud Tasks adapter does **not** advertise `TIMEOUT`: its HTTP dispatch
+deadline can end the request and trigger redelivery, but cannot guarantee that a
+handler process already running has stopped. A Django task with
+`timeout_policy` therefore fails capability validation before it is queued on
+Cloud Tasks. `backend_options.cloudtasks.dispatch_deadline` remains available as
+an explicitly provider-specific request deadline; it is not an execution timeout.
+
+The rate policy is enforced in `taskferry-django`, not delegated to Celery or a
+Cloud Tasks queue. It spaces initial dispatches evenly
+(`per_seconds / max_starts`), with no burst allowance, and uses the configured
+Django database so every producer sharing that database reserves from the same
+schedule. Run `python manage.py migrate` after installing or upgrading the
+adapter, and include `taskferry_django` in `INSTALLED_APPS` so Django discovers
+its migration. The default quota key is the task's module path; set `key` to make
+multiple tasks share one quota. Future slots become native deferred deliveries,
+so no worker waits and no new service is required. Automatic provider retries
+remain governed by `RetryPolicy` and do not reserve another rate-limit slot.
+Queue backlogs can still delay actual starts beyond their reserved schedule.
+
+This adapter does not turn Django tasks into a workflow engine: parent/child
+workflow state and stale-child reconciliation remain application-owned. A
+consumer can use the portable task id and attempt from `TaskContext` to reconcile
+its own durable workflow records.
 
 Cloud Tasks supports a per-task `RetryConfig`, which overrides queue retry
 settings. Taskferry sets it for every submitted task, including a one-attempt

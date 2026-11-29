@@ -6,6 +6,15 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- `RateLimitPolicy`, a provider-neutral paced-start policy value for integrations
+  that enforce a quota shared across workers instead of inheriting provider-local
+  per-worker or per-queue limits.
+- Require an explicit `TIMEOUT_CONTINUATION` capability when a timeout policy
+  asks work to continue after the deadline, preventing adapters from silently
+  treating it as a terminating timeout.
+
 ### Changed
 
 - Serialize `RetryPolicy` ownership and jitter in task envelopes, with backward

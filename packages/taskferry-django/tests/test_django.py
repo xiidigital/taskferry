@@ -26,9 +26,11 @@ from taskferry import (
     Capability,
     ExecutionKind,
     ExecutionState,
+    RateLimitPolicy,
     RetryPolicy,
     Taskferry,
     TaskferryConfig,
+    TimeoutPolicy,
 )
 from taskferry_django import (
     TaskferryBackend,
@@ -37,7 +39,9 @@ from taskferry_django import (
     config_from_settings,
     get_runtime,
     reset_runtime,
+    with_rate_limit_policy,
     with_retry_policy,
+    with_timeout_policy,
 )
 from taskferry_django.checks import ID_LOCAL_IN_PRODUCTION, ID_NOT_WIRED, check_taskferry
 
@@ -80,6 +84,28 @@ def explicitly_retried() -> None:
 @with_retry_policy(RetryPolicy(max_attempts=2, initial_delay=0, jitter=False))
 def compatibility_retried() -> None:
     """Compatibility form for Django 6.0, whose @task has no custom kwargs."""
+
+
+@task(timeout_policy=TimeoutPolicy(seconds=12.5))
+def timed_task() -> None:
+    """Exercise timeout policy metadata on Django's task class."""
+
+
+@task(rate_limit_policy=RateLimitPolicy(max_starts=2, per_seconds=10))
+def paced_task() -> None:
+    """Exercise the bridge-level paced start limit."""
+
+
+@task
+@with_timeout_policy(TimeoutPolicy(seconds=15))
+def compatibility_timed_task() -> None:
+    """Compatibility form for Django 6.0's task decorator."""
+
+
+@task
+@with_rate_limit_policy(RateLimitPolicy(max_starts=3, per_seconds=30, key="shared-work"))
+def compatibility_paced_task() -> None:
+    """Compatibility form for Django 6.0's task decorator."""
 
 
 _exhaustion_attempts: list[int] = []
@@ -147,6 +173,43 @@ class TestTaskferryBackend:
         spec = TaskferryBackend("default", {}).build_spec(compatibility_retried, [], {})
         assert spec.retry == compatibility_retried.retry_policy
         assert spec.retry.max_attempts == 2
+
+    def test_timeout_policy_is_carried_to_the_portable_spec(self) -> None:
+        spec = TaskferryBackend("default", {}).build_spec(timed_task, [], {})
+        assert spec.timeout == timed_task.timeout_policy
+        assert spec.timeout.seconds == 12.5
+        compatibility_spec = TaskferryBackend("default", {}).build_spec(
+            compatibility_timed_task, [], {}
+        )
+        assert compatibility_spec.timeout.seconds == 15
+
+    def test_rate_limit_policy_is_preserved_as_bridge_metadata(self) -> None:
+        assert paced_task.rate_limit_policy == RateLimitPolicy(max_starts=2, per_seconds=10)
+        assert compatibility_paced_task.rate_limit_policy == RateLimitPolicy(
+            max_starts=3, per_seconds=30, key="shared-work"
+        )
+
+    def test_rate_limit_is_scheduled_before_delivery_without_waiting_for_a_worker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        scheduled_for = timezone.now() + timedelta(hours=1)
+        calls: list[tuple[str, float, Any]] = []
+
+        def reserve(key: str, interval: float, *, not_before: Any = None) -> Any:
+            calls.append((key, interval, not_before))
+            return scheduled_for
+
+        monkeypatch.setattr("taskferry_django.backend.reserve_rate_limit_slot", reserve)
+        backend = TaskferryBackend("default", {})
+        spec = backend.build_spec(paced_task, [], {})
+        scheduled_spec = backend._schedule_rate_limited_spec(paced_task, spec)
+
+        assert scheduled_spec.run_at == scheduled_for
+        assert calls == [(paced_task.module_path, 5.0, None)]
 
     def test_a_context_task_receives_the_current_django_task_result(self) -> None:
         result = current_context.enqueue()
@@ -323,6 +386,17 @@ class TestOnCommit:
         assert submitted == [], "a rolled-back transaction must enqueue nothing"
 
 
+class TestRateLimitStorage:
+    @pytest.mark.django_db
+    def test_rate_limit_slots_are_spaced_in_the_shared_database(self) -> None:
+        from taskferry_django.rate_limits import reserve_rate_limit_slot
+
+        first = reserve_rate_limit_slot("tests:paced-task", 2.0)
+        second = reserve_rate_limit_slot("tests:paced-task", 2.0)
+
+        assert (second - first).total_seconds() >= 1.99
+
+
 class TestSystemChecks:
     def test_a_valid_configuration_produces_no_errors(self) -> None:
         errors = [message for message in check_taskferry() if message.is_serious()]
@@ -461,7 +535,9 @@ class TestProviderIds:
             "submit_on_commit",
             "task_on_commit",
             "task_webhook",
+            "with_rate_limit_policy",
             "with_retry_policy",
+            "with_timeout_policy",
         }
 
 

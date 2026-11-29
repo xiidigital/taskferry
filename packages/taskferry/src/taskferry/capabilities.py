@@ -72,6 +72,9 @@ class Capability(_CapabilityBase):
     TIMEOUT = "timeout"
     """Enforce a wall-clock timeout on an execution."""
 
+    TIMEOUT_CONTINUATION = "timeout_continuation"
+    """Allow execution to continue after its declared timeout expires."""
+
     SCHEDULE = "schedule"
     """Register a recurring schedule (distinct from a one-off delay)."""
 
