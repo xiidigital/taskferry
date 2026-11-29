@@ -126,6 +126,14 @@ class TestRequiredCapabilities:
         spec = JobSpec(job="j", timeout=TimeoutPolicy(seconds=60))
         assert Capability.TIMEOUT in spec.required_capabilities()
 
+    def test_non_cancelling_timeout_needs_explicit_continuation_support(self) -> None:
+        spec = JobSpec(
+            job="j",
+            timeout=TimeoutPolicy(seconds=60, cancel_on_timeout=False),
+        )
+        assert Capability.TIMEOUT in spec.required_capabilities()
+        assert Capability.TIMEOUT_CONTINUATION in spec.required_capabilities()
+
 
 class TestJobSpec:
     def test_requires_a_job_name(self) -> None:

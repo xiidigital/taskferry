@@ -40,6 +40,7 @@ a result backend — an honest limitation, not a guess.
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -72,6 +73,7 @@ CELERY_CAPABILITIES = frozenset(
         Capability.PRIORITY,
         Capability.RETRY,
         Capability.EXECUTION_CONTEXT,
+        Capability.TIMEOUT,
     }
 )
 
@@ -195,6 +197,18 @@ class CeleryTaskBackend(BaseBackend):
             options["eta"] = eta
         # Any celery-namespaced option passes straight through to send_task.
         options.update(spec.options_for("celery"))
+        if spec.timeout.enabled:
+            assert spec.timeout.seconds is not None
+            # Celery's per-message hard limit is integer seconds. Round upward
+            # so the adapter never terminates earlier than the portable budget.
+            time_limit = math.ceil(spec.timeout.seconds)
+            configured_limit = options.get("time_limit")
+            if configured_limit is not None and configured_limit != time_limit:
+                raise ConfigurationError(
+                    "TaskSpec.timeout conflicts with celery.time_limit; "
+                    "set the timeout in one place"
+                )
+            options["time_limit"] = time_limit
 
         message = build_message(spec)
         try:

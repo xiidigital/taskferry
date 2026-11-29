@@ -23,6 +23,7 @@ from taskferry import (
     RetryOwner,
     RetryPolicy,
     TaskSpec,
+    TimeoutPolicy,
 )
 from taskferry.contract import TaskBackendContract
 from taskferry.errors import ConfigurationError, ExecutionNotFound, SubmissionError
@@ -131,6 +132,34 @@ class TestSpecTranslation:
         backend.submit(TaskSpec(task="m:f", delay=timedelta(minutes=5)))
         assert app.sent[0]["eta"] is not None
 
+    def test_a_timeout_becomes_a_rounded_up_celery_hard_limit(
+        self, backend: CeleryTaskBackend, app: FakeCelery
+    ) -> None:
+        backend.submit(TaskSpec(task="m:f", timeout=TimeoutPolicy(seconds=4.1)))
+        assert app.sent[0]["time_limit"] == 5
+
+    def test_a_provider_time_limit_cannot_override_the_portable_timeout(
+        self, backend: CeleryTaskBackend
+    ) -> None:
+        spec = TaskSpec(
+            task="m:f",
+            timeout=TimeoutPolicy(seconds=5),
+            backend_options=BackendOptions({"celery": {"time_limit": 10}}),
+        )
+        with pytest.raises(ConfigurationError, match=r"conflicts with celery\.time_limit"):
+            backend.submit(spec)
+
+    def test_celery_rejects_non_cancelling_timeout_intent(self, backend: CeleryTaskBackend) -> None:
+        from taskferry.errors import UnsupportedCapability
+
+        with pytest.raises(UnsupportedCapability, match="timeout_continuation"):
+            backend.submit(
+                TaskSpec(
+                    task="m:f",
+                    timeout=TimeoutPolicy(seconds=5, cancel_on_timeout=False),
+                )
+            )
+
     def test_backend_options_pass_through(
         self, backend: CeleryTaskBackend, app: FakeCelery
     ) -> None:
@@ -228,6 +257,7 @@ class TestCapabilities:
     def test_the_engine_capabilities_are_advertised(self, backend: CeleryTaskBackend) -> None:
         for capability in (
             Capability.DELAY,
+            Capability.TIMEOUT,
             Capability.PRIORITY,
             Capability.RETRY,
             Capability.STATE,

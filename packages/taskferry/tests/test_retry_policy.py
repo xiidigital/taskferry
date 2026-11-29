@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from taskferry import Backoff, RetryOwner, RetryPolicy, TaskSpec
+import pytest
+
+from taskferry import Backoff, RateLimitPolicy, RetryOwner, RetryPolicy, TaskSpec, TimeoutPolicy
 from taskferry.envelope import build_envelope, decode_retry
 
 
@@ -68,3 +70,27 @@ def test_exception_filter_acknowledgement_only_applies_before_attempt_limit() ->
 
     assert policy.filtered_out(ValueError(), attempt=1)
     assert not policy.filtered_out(ValueError(), attempt=2)
+
+
+def test_rate_limit_policy_defines_a_paced_no_burst_interval() -> None:
+    policy = RateLimitPolicy(max_starts=10, per_seconds=60)
+
+    assert policy.interval_seconds == 6
+    assert policy.key is None
+
+
+def test_rate_limit_policy_validates_values_and_allows_shared_keys() -> None:
+    with pytest.raises(ValueError, match="max_starts"):
+        RateLimitPolicy(max_starts=0, per_seconds=60)
+    with pytest.raises(ValueError, match="per_seconds"):
+        RateLimitPolicy(max_starts=1, per_seconds=0)
+
+    assert (
+        RateLimitPolicy(max_starts=1, per_seconds=1, key="shared-imports").key == "shared-imports"
+    )
+
+
+@pytest.mark.parametrize("seconds", [0, -1, float("nan"), float("inf"), True])
+def test_timeout_policy_rejects_non_finite_or_non_positive_seconds(seconds) -> None:
+    with pytest.raises(ValueError, match="finite and positive"):
+        TimeoutPolicy(seconds=seconds)

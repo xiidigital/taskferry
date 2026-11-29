@@ -24,10 +24,16 @@ from taskferry import (
     RetryOwner,
     RetryPolicy,
     TaskSpec,
+    TimeoutPolicy,
 )
 from taskferry.contract import TaskBackendContract
 from taskferry.core.correlation import Correlation
-from taskferry.errors import ConfigurationError, SerializationError, SubmissionError
+from taskferry.errors import (
+    ConfigurationError,
+    SerializationError,
+    SubmissionError,
+    UnsupportedCapability,
+)
 from taskferry.functions import FunctionRegistry
 from taskferry.ports import ExecutionBackend
 from taskferry_cloudtasks import CloudTasksBackend, handle_request, parse_request
@@ -85,6 +91,11 @@ class TestCloudTasksContract(TaskBackendContract):
 
 
 class TestSubmission:
+    def test_execution_timeout_is_not_confused_with_the_http_dispatch_deadline(self) -> None:
+        backend = make_backend()
+        with pytest.raises(UnsupportedCapability, match="timeout"):
+            backend.submit(TaskSpec(task="m:f", timeout=TimeoutPolicy(seconds=30)))
+
     def test_the_body_carries_the_portable_message(self) -> None:
         client = FakeTasksClient()
         backend = make_backend(client=client)

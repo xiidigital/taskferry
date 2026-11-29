@@ -116,7 +116,7 @@ from .handle import ExecutionHandle
 from .hooks import BaseHook, Hook, HookChain, LoggingHook
 from .plugins import available_backends, register_backend, unregister_backend
 from .ports import BaseBackend, ExecutionBackend, InlineBackend, JobBackend, TaskBackend
-from .retry import Backoff, RetryOwner, RetryPolicy, TimeoutPolicy
+from .retry import Backoff, RateLimitPolicy, RetryOwner, RetryPolicy, TimeoutPolicy
 from .router import Route, Router
 from .runtime import Taskferry
 from .specs import (
@@ -129,7 +129,7 @@ from .specs import (
     TaskSpec,
 )
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 # Grouped by concept rather than alphabetically: this list doubles as the map of
 # the public API, and "everything about executions, together" is far more useful
@@ -163,6 +163,7 @@ __all__ = [  # noqa: RUF022 - deliberately grouped, see above
     "RetryOwner",
     "RetryPolicy",
     "TimeoutPolicy",
+    "RateLimitPolicy",
     # capabilities
     "Capability",
     "CapabilitySet",

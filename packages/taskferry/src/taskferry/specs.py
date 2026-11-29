@@ -135,6 +135,8 @@ class ExecutionSpec:
             required.add(Capability.RETRY)
         if self.timeout.enabled:
             required.add(Capability.TIMEOUT)
+            if not self.timeout.cancel_on_timeout:
+                required.add(Capability.TIMEOUT_CONTINUATION)
         if self.idempotency_key is not None:
             required.add(Capability.DEDUPLICATION)
         return frozenset(required)
